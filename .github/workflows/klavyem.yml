@@ -1,0 +1,78 @@
+name: Klavyem APK
+# fork: builds the signed APK and publishes it as a release
+
+on:
+  push:
+    branches: [ klavyem ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: klavyem
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      KLAVYEM_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare signing key
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KLAVYEM_KEYSTORE_PASS" ]; then
+            echo "::error::KEYSTORE_B64 / KEYSTORE_PASS secrets are missing"; exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key.jks"
+          alias=$(keytool -list -keystore "$RUNNER_TEMP/key.jks" -storepass:env KLAVYEM_KEYSTORE_PASS | grep -m1 PrivateKeyEntry | cut -d, -f1)
+          if [ -z "$alias" ]; then echo "::error::could not read the keystore, wrong password or broken base64"; exit 1; fi
+          echo "KLAVYEM_KEYSTORE=$RUNNER_TEMP/key.jks" >> "$GITHUB_ENV"
+          echo "KLAVYEM_KEY_ALIAS=$alias" >> "$GITHUB_ENV"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Build release APK
+        run: chmod +x gradlew && ./gradlew assembleRelease
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$apk" Klavyem.apk
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs Klavyem.apk | grep -i 'SHA-256' | head -1
+          tag="klavyem-${{ github.run_number }}"
+          gh release create "$tag" Klavyem.apk --target "$GITHUB_SHA" --title "Klavyem $tag" \
+            --notes "$(git log -1 --format=%s)" --latest
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.jks"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Unit tests
+        run: chmod +x gradlew && ./gradlew testRunTestsUnitTest
+      - name: Archive reports for failed job
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: '*/build/reports'
+        if: ${{ failure() }}

@@ -23,6 +23,7 @@ import helium314.keyboard.latin.suggestions.SuggestedWordInfo.Companion.KIND_FLA
 import helium314.keyboard.latin.suggestions.SuggestedWordInfo.Companion.KIND_SHORTCUT
 import helium314.keyboard.latin.suggestions.SuggestedWordInfo.Companion.KIND_WHITELIST
 import helium314.keyboard.latin.suggestions.SuggestionResults
+import helium314.keyboard.latin.utils.RejectedCorrections
 import helium314.keyboard.latin.utils.prefs
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -59,6 +60,8 @@ class SuggestTest {
 
     @BeforeTest fun reset() {
         latinIME.prefs().edit { clear() }
+        RejectedCorrections.reset()
+        RejectedCorrections.neverCorrectValidWords = false // upstream tests expect upstream behavior
         currentTypingLocale = Locale.ENGLISH
         tapTypingSuggestions = suggestionResults(emptyList())
         glideTypingSuggestions = suggestionResults(emptyList())
@@ -236,6 +239,63 @@ class SuggestTest {
         )
         assert(!result.last()) // should not be corrected
         // not even allowed to check because of low score for ne
+    }
+
+    @Test fun `fork, valid typed word is never autocorrected`() {
+        val locale = Locale.FRENCH
+        fun result() = shouldBeAutoCorrected(
+            "ne",
+            listOf(suggestion("ne", 1900000, locale), suggestion("né", 1900000-1, locale)),
+            suggestion("né", 200, locale),
+            null,
+            locale,
+            confidenceModest
+        )
+        assert(result().last()) // corrected with upstream behavior
+        RejectedCorrections.neverCorrectValidWords = true
+        assert(!result().last()) // but not with the fork rule
+    }
+
+    @Test fun `fork, rejected autocorrection is not repeated`() {
+        val locale = Locale.ENGLISH
+        RejectedCorrections.neverCorrectValidWords = true
+        fun result(word: String) = shouldBeAutoCorrected(
+            word,
+            listOf(suggestion("good", 1700000, locale)),
+            null,
+            null,
+            locale,
+            confidenceModest
+        )
+        assert(result("goid").last()) // unknown word is corrected
+        RejectedCorrections.reject("Goid") // reverted at start of sentence
+        assert(!result("goid").last()) // not corrected again, no matter the capitalization
+        assert(!result("GOID").last())
+        assert(result("gopd").last()) // other words are not affected
+        RejectedCorrections.allowAgain("goid") // user picked a suggestion for it
+        assert(result("goid").last())
+    }
+
+    @Test fun `fork, correction is not repeated when deleted and typed again`() {
+        val locale = Locale.ENGLISH
+        fun result(word: String) = shouldBeAutoCorrected(
+            word,
+            listOf(suggestion("good", 1700000, locale)),
+            null,
+            null,
+            locale,
+            confidenceModest
+        )
+        RejectedCorrections.onAutoCorrected("goid")
+        assert(result("goid").last()) // typed again without deleting anything: still corrected
+        RejectedCorrections.onBackspace()
+        assert(!result("goid").last()) // deleted and typed again: left alone
+        RejectedCorrections.onTypedWordCommitted("goid")
+        assert(!result("goid").last()) // and remembered
+        RejectedCorrections.onAutoCorrected("gopd")
+        RejectedCorrections.onBackspace()
+        RejectedCorrections.onTypedWordCommitted("other")
+        assert(result("gopd").last()) // a different word in between is no rejection
     }
 
     @Test fun `shortcuts might be autocorrected by default`() {

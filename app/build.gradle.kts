@@ -10,20 +10,32 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "helium314.keyboard"
+        applicationId = "aterist.klavyem" // fork: own id, so it can be installed next to HeliBoard
         minSdk = 21
         targetSdk = 37
         versionCode = 4301
         versionName = "4.3-beta2"
         ndk {
             abiFilters.clear()
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+            abiFilters.addAll(listOf("arm64-v8a")) // fork: only what the phone needs, for faster builds
         }
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
+    // fork: release signing with the key provided by the build workflow
+    val forkKeystore: String? = System.getenv("KLAVYEM_KEYSTORE")
+    signingConfigs {
+        if (forkKeystore != null) create("klavyem") {
+            storeFile = file(forkKeystore)
+            storePassword = System.getenv("KLAVYEM_KEYSTORE_PASS")
+            keyAlias = System.getenv("KLAVYEM_KEY_ALIAS")
+            keyPassword = System.getenv("KLAVYEM_KEYSTORE_PASS")
+        }
+    }
+
     buildTypes {
         release {
+            if (forkKeystore != null) signingConfig = signingConfigs.getByName("klavyem")
             isMinifyEnabled = true
             isShrinkResources = false
             isDebuggable = false

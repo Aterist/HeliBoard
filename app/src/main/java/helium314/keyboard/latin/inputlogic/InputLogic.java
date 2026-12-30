@@ -61,6 +61,7 @@ import helium314.keyboard.latin.suggestions.Suggest.OnGetSuggestedWordsCallback;
 import helium314.keyboard.latin.suggestions.SuggestedWords;
 import helium314.keyboard.latin.suggestions.SuggestedWordInfo;
 import helium314.keyboard.latin.suggestions.SuggestionStripViewAccessor;
+import helium314.keyboard.latin.utils.RejectedCorrections;
 import helium314.keyboard.latin.utils.AsyncResultHolder;
 import helium314.keyboard.latin.utils.GestureDataGatheringKt;
 import helium314.keyboard.latin.utils.InputTypeUtils;
@@ -160,6 +161,7 @@ public final class InputLogic {
      * @param settingsValues the current settings values
      */
     public void startInput(String combiningSpec, SettingsValues settingsValues) {
+        RejectedCorrections.init(mLatinIME);
         mConnection.onStartInput();
         if (!mWordComposer.getTypedWord().isEmpty()) {
             // For messaging apps that offer send button, the IME does not get the opportunity
@@ -304,6 +306,12 @@ public final class InputLogic {
                 BackgroundGatheringCache.INSTANCE.onPickSuggestionAfterGesturing(suggestionInfo, mWordComposer.getTypedWord());
             else
                 BackgroundGatheringCache.INSTANCE.onPickSuggestion(suggestionInfo, mWordComposer.getTypedWord());
+        }
+
+        if (!mWordComposer.isBatchMode() && mWordComposer.isComposingWord()
+                && !suggestion.equals(mWordComposer.getTypedWord())) {
+            // the user wants a correction for this typed word after all
+            RejectedCorrections.allowAgain(mWordComposer.getTypedWord());
         }
 
         Event event = Event.createSuggestionPickedEvent(suggestionInfo);
@@ -1250,6 +1258,7 @@ public final class InputLogic {
     private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
         mSpaceState = SpaceState.NONE;
         mDeleteCount++;
+        RejectedCorrections.onBackspace();
         SettingsValues sv = inputTransaction.getSettingsValues();
 
         // In many cases after backspace, we need to update the shift state. Normally we need
@@ -1307,6 +1316,8 @@ public final class InputLogic {
         }
         if (mLastComposedWord.canRevertCommit() && sv.mBackspaceRevertsAutocorrect) {
             String lastComposedWord = mLastComposedWord.mTypedWord;
+            // the user does not want this correction: never auto-correct this typed word again
+            RejectedCorrections.reject(lastComposedWord);
             revertCommit(inputTransaction);
             StatsUtils.onRevertAutoCorrect();
             StatsUtils.onWordCommitUserTyped(lastComposedWord, mWordComposer.isBatchMode());
@@ -2346,6 +2357,13 @@ public final class InputLogic {
         String stringToCommit = (autoCorrectionOrNull != null) ? autoCorrectionOrNull.getWord() : typedWord;
         boolean isBatchMode = mWordComposer.isBatchMode();
         commitChosenWord(settingsValues, stringToCommit, autoCorrectionOrNull, LastComposedWord.COMMIT_TYPE_DECIDED_WORD, separator);
+        if (isBatchMode) {
+            // gesture input is not auto-correction of a typed word
+        } else if (typedWord.equals(stringToCommit)) {
+            RejectedCorrections.onTypedWordCommitted(typedWord);
+        } else {
+            RejectedCorrections.onAutoCorrected(typedWord);
+        }
         if (!typedWord.equals(stringToCommit)) {
             // This will make the correction flash for a short while as a visual clue
             // to the user that auto-correction happened. It has no other effect; in particular

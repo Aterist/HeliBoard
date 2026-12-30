@@ -27,6 +27,7 @@ import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.settings.SettingsValuesForSuggestion
 import helium314.keyboard.latin.utils.AutoCorrectionUtils
 import helium314.keyboard.latin.utils.Log
+import helium314.keyboard.latin.utils.RejectedCorrections
 import helium314.keyboard.latin.utils.BackgroundGatheringCache
 import helium314.keyboard.latin.utils.TextAtCursor
 import helium314.keyboard.latin.utils.WordData
@@ -193,6 +194,18 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
     ): Pair<Boolean, Boolean> {
         val consideredWord = typedWordString.dropLast(trailingSingleQuotesCount)
         val firstAndTypedEmptyInfos by lazy { getEmptyWordSuggestions() }
+
+        // fork rules, see RejectedCorrections
+        // never repeat an auto-correction the user rejected
+        if (RejectedCorrections.isRejected(consideredWord))
+            return false to false
+        // never auto-correct a word that is in a dictionary, unless the user defined a shortcut for it
+        // (words only known from typing history are still handled by the score comparisons below)
+        if (RejectedCorrections.neverCorrectValidWords && typedWordInfo != null
+            && typedWordInfo.sourceDict.mDictType != Dictionary.TYPE_USER_HISTORY
+            && firstSuggestionInContainer?.isKindOf(SuggestedWordInfo.KIND_SHORTCUT) != true
+        )
+            return false to false
 
         val scoreLimit = Settings.getValues().mScoreLimitForAutocorrect
         // We allow auto-correction if whitelisting is not required or the word is whitelisted,

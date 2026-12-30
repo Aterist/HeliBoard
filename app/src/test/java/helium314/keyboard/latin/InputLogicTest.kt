@@ -733,6 +733,8 @@ class InputLogicTest {
 
         // reset settings
         latinIME.prefs().edit { clear() }
+        helium314.keyboard.latin.utils.RejectedCorrections.reset()
+        helium314.keyboard.latin.utils.RejectedCorrections.neverCorrectValidWords = false // upstream tests expect upstream behavior
 
         setText("") // (re)sets selection and composing word
     }
